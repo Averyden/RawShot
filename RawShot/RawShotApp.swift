@@ -11,7 +11,7 @@ import SwiftUI
 struct RawShotApp: App {
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            CameraScreen()
         }
     }
 }
