@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreImage
 import os
 import UIKit
 
@@ -24,7 +25,7 @@ enum CameraError: LocalizedError {
 /// Deliberately avoids everything Apple's pipeline does by default: no frame
 /// fusion, no Smart HDR, no Deep Fusion, no scene-aware tone mapping. We ask
 /// the photo output for a Bayer RAW pixel format and develop the resulting
-/// DNG ourselves.
+/// DNG ourselves in `RawDeveloper`.
 ///
 /// Bayer RAW capture rules enforced here (per AVCapturePhotoOutput docs):
 /// zoom factor stays at 1.0, photo quality prioritization is .speed, and no
@@ -37,6 +38,7 @@ nonisolated final class CameraController: NSObject, AVCapturePhotoCaptureDelegat
 
     private let session = AVCaptureSession()
     private let photoOutput = AVCapturePhotoOutput()
+    private let developer = RawDeveloper()
     private let sessionQueue = DispatchQueue(label: "com.averyden.rawshot.session")
     private let logger = Logger(subsystem: "com.averyden.rawshot", category: "camera")
 
@@ -44,9 +46,9 @@ nonisolated final class CameraController: NSObject, AVCapturePhotoCaptureDelegat
     private let captureInFlight = OSAllocatedUnfairLock(initialState: false)
 
     /// Called on the main actor when a shot has been developed.
-    var onPhotoDeveloped: (@Sendable (Data) -> Void)?
+    var onPhotoDeveloped: (@MainActor @Sendable (DevelopedPhoto) -> Void)?
     /// Called on the main actor when capture or development fails.
-    var onCaptureError: (@Sendable (String) -> Void)?
+    var onCaptureError: (@MainActor @Sendable (String) -> Void)?
 
     // MARK: - Lifecycle
 
@@ -197,9 +199,18 @@ nonisolated final class CameraController: NSObject, AVCapturePhotoCaptureDelegat
             return
         }
 
-        captureInFlight.withLock { $0 = false }
-        Task { @MainActor [onPhotoDeveloped] in
-            onPhotoDeveloped?(dngData)
+        let developer = self.developer
+
+        DispatchQueue.global(qos: .userInitiated).async { [self] in
+            do {
+                let developed = try developer.develop(dngData: dngData)
+                captureInFlight.withLock { $0 = false }
+                Task { @MainActor [onPhotoDeveloped] in
+                    onPhotoDeveloped?(developed)
+                }
+            } catch {
+                fail("develop: \(error.localizedDescription)")
+            }
         }
     }
 
