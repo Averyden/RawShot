@@ -10,6 +10,24 @@ import Foundation
 /// and visible grain instead of watercolor noise reduction.
 nonisolated struct RawDeveloper: Sendable {
 
+    /// Dials for the look. Exposed for later UI (Image Lab-style sliders).
+    struct Look: Sendable {
+        /// Stronger blacks / brighter whites than Apple's flat HDR tone curve.
+        var contrast: Float = 1.10
+        /// Slightly lifted saturation; early ISPs oversaturated a touch.
+        var saturation: Float = 1.08
+        /// A gentle S-curve on top of CIRAWFilter's neutral render.
+        var filmicS: Float = 0.12
+        /// Warm bias in kelvins added to the sensor's neutral estimate.
+        var warmthKelvin: Float = 150
+        /// Grain amount, 0...1. Roughly matches ISO 400 film stock feel.
+        var grain: Float = 0.35
+        /// Extra exposure in stops applied after the sensor's own metadata.
+        var exposureBias: Float = 0.0
+    }
+
+    var look = Look()
+
     /// One shared Metal-backed context; creating these is expensive.
     /// Working color space sRGB keeps the look predictable across devices.
     private let context = CIContext(options: [
@@ -59,7 +77,9 @@ nonisolated struct RawDeveloper: Sendable {
         filter.isGamutMappingEnabled = true
 
         // Warm the neutral point slightly for that early-digital character.
-        filter.neutralTemperature += 150
+        if look.warmthKelvin != 0 {
+            filter.neutralTemperature += look.warmthKelvin
+        }
         return filter
     }
 
@@ -68,25 +88,37 @@ nonisolated struct RawDeveloper: Sendable {
     private func applyLook(to raw: CIImage) -> CIImage {
         var image = raw
 
+        // Exposure bias belongs in linear space, before the tone curve.
+        if look.exposureBias != 0 {
+            let exp = CIFilter.exposureAdjust()
+            exp.inputImage = image
+            exp.ev = look.exposureBias
+            image = exp.outputImage ?? image
+        }
+
         // Contrast + saturation from the RAW filter's neutral render.
         let controls = CIFilter.colorControls()
         controls.inputImage = image
-        controls.saturation = 1.08
-        controls.contrast = 1.10
+        controls.saturation = look.saturation
+        controls.contrast = look.contrast
         controls.brightness = 0.0
         image = controls.outputImage ?? image
 
         // Gentle filmic S-curve: lifts mids, keeps extremes.
-        let curve = CIFilter.toneCurve()
-        curve.inputImage = image
-        curve.point0 = CGPoint(x: 0.00, y: 0.02)
-        curve.point1 = CGPoint(x: 0.25, y: 0.28)
-        curve.point2 = CGPoint(x: 0.50, y: 0.50)
-        curve.point3 = CGPoint(x: 0.75, y: 0.72)
-        curve.point4 = CGPoint(x: 1.00, y: 0.98)
-        image = curve.outputImage ?? image
+        if look.filmicS > 0 {
+            let curve = CIFilter.toneCurve()
+            curve.inputImage = image
+            curve.point0 = CGPoint(x: 0.00, y: 0.02)
+            curve.point1 = CGPoint(x: 0.25, y: 0.28)
+            curve.point2 = CGPoint(x: 0.50, y: 0.50)
+            curve.point3 = CGPoint(x: 0.75, y: 0.72)
+            curve.point4 = CGPoint(x: 1.00, y: 0.98)
+            image = curve.outputImage ?? image
+        }
 
-        image = addGrain(to: image, amount: 0.35)
+        if look.grain > 0 {
+            image = addGrain(to: image, amount: look.grain)
+        }
 
         return image
     }
