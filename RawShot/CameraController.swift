@@ -42,6 +42,9 @@ nonisolated final class CameraController: NSObject, AVCapturePhotoCaptureDelegat
     private let sessionQueue = DispatchQueue(label: "com.averyden.rawshot.session")
     private let logger = Logger(subsystem: "com.averyden.rawshot", category: "camera")
 
+    /// The live session, for the preview layer. Read-only handle.
+    var captureSession: AVCaptureSession { session }
+
     /// Guards one capture at a time (RAW + develop is deliberately heavyweight).
     private let captureInFlight = OSAllocatedUnfairLock(initialState: false)
 
@@ -134,8 +137,10 @@ nonisolated final class CameraController: NSObject, AVCapturePhotoCaptureDelegat
 
     // MARK: - Capture
 
-    /// Fires a single-exposure RAW capture. No-ops if one is already in flight.
-    func capturePhoto() {
+    /// Fires a single-exposure RAW capture.
+    /// Returns `false` (and does nothing) if a capture is already in flight.
+    @discardableResult
+    func capturePhoto() -> Bool {
         let mayCapture = captureInFlight.withLock { inFlight -> Bool in
             if inFlight { return false }
             inFlight = true
@@ -143,7 +148,7 @@ nonisolated final class CameraController: NSObject, AVCapturePhotoCaptureDelegat
         }
         guard mayCapture else {
             logger.info("capture ignored, one already in flight")
-            return
+            return false
         }
 
         sessionQueue.async { [self] in
@@ -164,6 +169,8 @@ nonisolated final class CameraController: NSObject, AVCapturePhotoCaptureDelegat
 
             photoOutput.capturePhoto(with: settings, delegate: self)
         }
+
+        return true
     }
 
     /// Picks a Bayer RAW format if the sensor offers one, else any RAW.
