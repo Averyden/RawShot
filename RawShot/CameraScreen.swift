@@ -83,7 +83,8 @@ struct CameraScreen: View {
     private func takePhoto() {
         guard !isProcessing else { return }
         isProcessing = true
-        controller.capturePhoto()
+        let captured = controller.capturePhoto()
+        if !captured { isProcessing = false }
     }
 
     private func requestAccess() {
@@ -95,6 +96,9 @@ struct CameraScreen: View {
     private func startCamera() async {
         do {
             try controller.configure()
+            controller.onPhotoDeveloped = { photo in
+                isProcessing = false
+            }
             controller.onCaptureError = { message in
                 latestErrorMessage = message
                 isProcessing = false
