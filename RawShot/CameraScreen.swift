@@ -23,7 +23,9 @@ struct CameraPreview: UIViewRepresentable {
 /// Main shooting screen: full-bleed viewfinder with a single shutter button.
 struct CameraScreen: View {
     @State private var controller = CameraController()
+    @State private var library = PhotoLibrary()
     @State private var isAuthorized = AVCaptureDevice.authorizationStatus(for: .video) == .authorized
+    @State private var lastShot: DevelopedPhoto?
     @State private var latestErrorMessage: String?
     @State private var isProcessing = false
 
@@ -67,7 +69,11 @@ struct CameraScreen: View {
     private var shutterBar: some View {
         HStack {
             Spacer()
-            Spacer().frame(width: 56, height: 56)
+            if let lastShot {
+                Thumbnail(image: lastShot.previewImage)
+            } else {
+                Spacer().frame(width: 56, height: 56)
+            }
             Spacer()
             ShutterButton(isBusy: isProcessing) {
                 takePhoto()
@@ -87,6 +93,16 @@ struct CameraScreen: View {
         if !captured { isProcessing = false }
     }
 
+    private func save(_ photo: DevelopedPhoto) {
+        Task {
+            do {
+                try await library.save(dngData: photo.dngData, jpegData: photo.jpegData)
+            } catch {
+                latestErrorMessage = error.localizedDescription
+            }
+        }
+    }
+
     private func requestAccess() {
         isAuthorized = controller.isAuthorized
         guard isAuthorized else { return }
@@ -97,7 +113,9 @@ struct CameraScreen: View {
         do {
             try controller.configure()
             controller.onPhotoDeveloped = { photo in
+                lastShot = photo
                 isProcessing = false
+                save(photo)
             }
             controller.onCaptureError = { message in
                 latestErrorMessage = message
@@ -127,6 +145,19 @@ private struct ShutterButton: View {
         }
         .disabled(isBusy)
         .accessibilityLabel("Take photo")
+    }
+}
+
+private struct Thumbnail: View {
+    let image: CGImage
+
+    var body: some View {
+        Image(decorative: image, scale: 1)
+            .resizable()
+            .scaledToFill()
+            .frame(width: 56, height: 56)
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+            .overlay(RoundedRectangle(cornerRadius: 6).stroke(.white.opacity(0.6), lineWidth: 1))
     }
 }
 
