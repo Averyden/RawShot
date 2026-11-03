@@ -103,10 +103,10 @@ struct CameraScreen: View {
         }
     }
 
-    private func requestAccess() {
-        isAuthorized = controller.isAuthorized
+    private func requestAccess() async {
+        isAuthorized = await controller.requestAccess()
         guard isAuthorized else { return }
-        Task { await startCamera() }
+        await startCamera()
     }
 
     private func startCamera() async {
