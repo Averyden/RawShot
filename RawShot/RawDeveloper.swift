@@ -21,7 +21,7 @@ nonisolated struct RawDeveloper: Sendable {
         /// Warm bias in kelvins added to the sensor's neutral estimate.
         var warmthKelvin: Float = 150
         /// Grain amount, 0...1. Roughly matches ISO 400 film stock feel.
-        var grain: Float = 0.35
+        var grain: Float = 0.22
         /// Extra exposure in stops applied after the sensor's own metadata.
         var exposureBias: Float = 0.0
     }
