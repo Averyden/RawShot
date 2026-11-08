@@ -20,20 +20,15 @@ enum CameraError: LocalizedError {
     }
 }
 
-/// Runs an AVCaptureSession configured for single-exposure Bayer RAW capture.
+/// Single-exposure Bayer RAW capture. The photo output is configured for a
+/// Bayer RAW pixel format and the DNG is developed in `RawDeveloper`, so
+/// Apple's frame fusion / Smart HDR / Deep Fusion pipeline never runs.
 ///
-/// Deliberately avoids everything Apple's pipeline does by default: no frame
-/// fusion, no Smart HDR, no Deep Fusion, no scene-aware tone mapping. We ask
-/// the photo output for a Bayer RAW pixel format and develop the resulting
-/// DNG ourselves in `RawDeveloper`.
-///
-/// Bayer RAW capture rules enforced here (per AVCapturePhotoOutput docs):
-/// zoom factor stays at 1.0, photo quality prioritization is .speed, and no
-/// Live Photo / depth / segmentation extras are requested.
+/// Bayer RAW rules enforced here: zoom factor 1.0, quality prioritization
+/// `.speed`, no Live Photo / depth / segmentation extras.
 ///
 /// `@unchecked Sendable`: mutable state is confined to `sessionQueue` or
-/// guarded by `captureInFlight`; the delegate callbacks arrive on AVFoundation's
-/// internal queue by contract.
+/// guarded by `captureInFlight`.
 nonisolated final class CameraController: NSObject, AVCapturePhotoCaptureDelegate, @unchecked Sendable {
 
     private let session = AVCaptureSession()
@@ -41,16 +36,10 @@ nonisolated final class CameraController: NSObject, AVCapturePhotoCaptureDelegat
     private let developer = RawDeveloper()
     private let sessionQueue = DispatchQueue(label: "com.averyden.rawshot.session")
     private let logger = Logger(subsystem: "com.averyden.rawshot", category: "camera")
-
-    /// The live session, for the preview layer. Read-only handle.
-    var captureSession: AVCaptureSession { session }
-
-    /// Guards one capture at a time (RAW + develop is deliberately heavyweight).
     private let captureInFlight = OSAllocatedUnfairLock(initialState: false)
 
-    /// Called on the main actor when a shot has been developed.
+    var captureSession: AVCaptureSession { session }
     var onPhotoDeveloped: (@MainActor @Sendable (DevelopedPhoto) -> Void)?
-    /// Called on the main actor when capture or development fails.
     var onCaptureError: (@MainActor @Sendable (String) -> Void)?
 
     // MARK: - Lifecycle
@@ -75,9 +64,7 @@ nonisolated final class CameraController: NSObject, AVCapturePhotoCaptureDelegat
         guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back) else {
             throw CameraError.cameraUnavailable
         }
-        // Fixed 1x only: Bayer RAW requires videoZoomFactor == 1.0, and the
-        // "2x" on newer phones is a crop that only exists inside Apple's
-        // processing pipeline anyway.
+        // Bayer RAW requires videoZoomFactor == 1.0.
         do {
             try device.lockForConfiguration()
             device.focusMode = .continuousAutoFocus
@@ -102,11 +89,10 @@ nonisolated final class CameraController: NSObject, AVCapturePhotoCaptureDelegat
         }
         session.addOutput(photoOutput)
 
-        // Bayer RAW wants the fastest lane; heavier prioritizations imply
-        // Apple's own processing chain.
+        // Heavier prioritizations imply Apple's processing chain.
         photoOutput.maxPhotoQualityPrioritization = .speed
 
-        // AVCapturePhotoOutput bakes orientation into EXIF tags; 90° = portrait.
+        // Orientation is baked into EXIF tags by the photo output.
         if let connection = photoOutput.connection(with: .video),
            connection.isVideoRotationAngleSupported(90) {
             connection.videoRotationAngle = 90
@@ -137,8 +123,8 @@ nonisolated final class CameraController: NSObject, AVCapturePhotoCaptureDelegat
 
     // MARK: - Capture
 
-    /// Fires a single-exposure RAW capture.
-    /// Returns `false` (and does nothing) if a capture is already in flight.
+    /// Fires a single-exposure RAW capture. Returns `false` if one is already
+    /// in flight.
     @discardableResult
     func capturePhoto() -> Bool {
         let mayCapture = captureInFlight.withLock { inFlight -> Bool in
@@ -156,14 +142,12 @@ nonisolated final class CameraController: NSObject, AVCapturePhotoCaptureDelegat
                 fail(CameraError.rawCaptureUnsupported.localizedDescription)
                 return
             }
-            // RAW-only request: no processed image from Apple at all.
             let settings = AVCapturePhotoSettings(
                 rawPixelFormatType: pixelFormat,
                 rawFileType: .dng,
                 processedFormat: nil,
                 processedFileType: nil
             )
-            // Required for Bayer RAW captures.
             settings.photoQualityPrioritization = .speed
             settings.flashMode = .off
 
@@ -173,7 +157,7 @@ nonisolated final class CameraController: NSObject, AVCapturePhotoCaptureDelegat
         return true
     }
 
-    /// Picks a Bayer RAW format if the sensor offers one, else any RAW.
+    /// Bayer format if the sensor offers one, else any RAW.
     private func rawPixelFormat() -> OSType? {
         let formats = photoOutput.availableRawPhotoPixelFormatTypes
         let bayer = formats.first { AVCapturePhotoOutput.isBayerRAWPixelFormat($0) }
@@ -199,8 +183,6 @@ nonisolated final class CameraController: NSObject, AVCapturePhotoCaptureDelegat
             fail("processing: \(error.localizedDescription)")
             return
         }
-        // For a RAW-only request this is the DNG: untouched sensor data,
-        // one exposure, no merging.
         guard let dngData = photo.fileDataRepresentation() else {
             fail("no file data representation for RAW photo")
             return
@@ -226,7 +208,6 @@ nonisolated final class CameraController: NSObject, AVCapturePhotoCaptureDelegat
         didFinishCaptureFor resolvedSettings: AVCaptureResolvedPhotoSettings,
         error: Error?
     ) {
-        // End-of-capture marker; failures already surfaced via fail(_:).
         if let error {
             logger.error("capture completed with error: \(error.localizedDescription, privacy: .public)")
         }

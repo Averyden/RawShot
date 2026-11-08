@@ -79,7 +79,6 @@ struct CameraScreen: View {
                 takePhoto()
             }
             Spacer()
-            // Mirrored spacer keeps the shutter optically centered.
             Spacer().frame(width: 56, height: 56)
             Spacer()
         }
